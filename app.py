@@ -1,6 +1,7 @@
 """SehatSearch - Tugas 3 Temu Kembali Informasi.
 Metode, parameter, dan pemotongan dokumen sama dengan notebook Tugas 3."""
 import html
+import json
 import math
 import re
 from collections import Counter
@@ -22,7 +23,7 @@ BM25_K1, BM25_B, RRF_K = 1.2, 0.75, 60
 st.set_page_config(page_title="SehatSearch", page_icon="🌿")
 
 
-@st.cache_resource(show_spinner="Menyiapkan SehatSearch. Pertama kali bisa beberapa menit...")
+@st.cache_resource(show_spinner="Menyiapkan SehatSearch. Tunggu sebentar...")
 def siapkan():
     df = pd.read_csv(FOLDER / "corpus_bersih.csv")
     stemmer = StemmerFactory().create_stemmer()
@@ -39,7 +40,12 @@ def siapkan():
             hasil.append(memo[kata])
         return hasil
 
-    token = [praproses(f"{j}. {c}") for j, c in zip(df["title"], df["content"])]
+    # token.json dan embedding.npy dihitung lebih dulu supaya web tidak berat
+    file_token = FOLDER / "token.json"
+    if file_token.exists():
+        token = json.loads(file_token.read_text(encoding="utf-8"))
+    else:
+        token = [praproses(f"{j}. {c}") for j, c in zip(df["title"], df["content"])]
     tfidf = TfidfVectorizer(analyzer=lambda t: t)
     matriks = tfidf.fit_transform(token)
     tf = [Counter(t) for t in token]
@@ -54,13 +60,17 @@ def siapkan():
             pemilik.append(i)
 
     model = SentenceTransformer(NAMA_MODEL)
-    teks = [f"passage: {df['title'][i]}. {p}" for i, p in zip(pemilik, potongan)]
+    file_embedding = FOLDER / "embedding.npy"
+    embedding = np.load(file_embedding) if file_embedding.exists() else None
+    if embedding is None or len(embedding) != len(potongan):
+        teks = [f"passage: {df['title'][i]}. {p}" for i, p in zip(pemilik, potongan)]
+        embedding = model.encode(teks, batch_size=32, normalize_embeddings=True)
     return dict(
         df=df, praproses=praproses, tfidf=tfidf, matriks=matriks, tf=tf,
         df_term=Counter(k for t in tf for k in t),
         norma=BM25_K1 * (1 - BM25_B + BM25_B * panjang / panjang.mean()),
         potongan=potongan, pemilik=np.array(pemilik), model=model,
-        embedding=model.encode(teks, batch_size=32, normalize_embeddings=True),
+        embedding=embedding,
     )
 
 
